@@ -7,7 +7,7 @@ use Test::More;
 use strict;
 use warnings;
 
-our $VERSION = q[2026.07.25];
+our $VERSION = q[2026.12.09];
 
 eval {
   require Test::Pod;

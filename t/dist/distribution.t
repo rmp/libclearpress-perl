@@ -11,7 +11,7 @@ use English qw(-no_match_vars);
 use lib qw(t/lib);
 use Net::LDAP;
 
-our $VERSION = q[2026.07.25];
+our $VERSION = q[2026.12.09];
 
 eval {
   require Test::Distribution;

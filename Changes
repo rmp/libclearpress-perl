@@ -1,3 +1,8 @@
+libclearpress-perl (2026.12.09) stable; urgency=low
+
+  * memory-leak investigations
+  * a playwright observation that response headers should end with \r\n not just \n
+
 libclearpress-perl (2025.05.25) stable; urgency=low
 
   * reduced warnings (odd number of elements at view line 430)

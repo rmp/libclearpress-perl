@@ -16,7 +16,7 @@ use CGI;
 use IO::Capture::Stderr;
 use Data::UUID;
 
-our $VERSION = q[2026.07.25];
+our $VERSION = q[2026.12.09];
 
 our $DEBUG_UTIL           = 0;
 our $DEFAULT_TRANSACTIONS = 1;
@@ -203,8 +203,13 @@ sub cleanup {
 
   delete $INSTANCES->{$singleton_key};
 
-  if(exists $self->{driver}) {
-    delete $self->{driver}; # should trigger driver::DESTROY
+  for my $ref (qw(driver tt)) {
+    #########
+    # trigger DESTROYs and other cleanups. Note: "requestor" may still be set.
+    #
+    if(exists $self->{$ref}) {
+      delete $self->{$ref};
+    }
   }
 
   return 1;

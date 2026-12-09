@@ -9,7 +9,7 @@ use warnings;
 use base qw(ClearPress::authenticator);
 use Carp;
 
-our $VERSION = q[2026.07.25];
+our $VERSION = q[2026.12.09];
 
 sub authen_credentials {
   my ($self, $ref) = @_;
