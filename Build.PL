@@ -74,6 +74,7 @@ my $builder = Module::Build->new(
                                                          'Spreadsheet::ParseExcel' => '0.59',
 							 'Test::Distribution'      => '0',
 							 'Test::Perl::Critic'      => '0',
+                                                         'CPAN::Uploader'          => '0.103018',
 							},
                                  configure_requires  => {
                                                          'Module::Build'           => '0.38',
