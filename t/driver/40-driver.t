@@ -9,7 +9,7 @@ use Test::More tests => 11;
 use English qw(-no_match_vars);
 use Test::Trap;
 
-our $VERSION = q[2026.12.09];
+our $VERSION = q[2026.12.10];
 
 use_ok('ClearPress::driver');
 

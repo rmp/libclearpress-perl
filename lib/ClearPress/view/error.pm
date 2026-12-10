@@ -14,7 +14,7 @@ use Readonly;
 
 __PACKAGE__->mk_accessors(qw(errstr));
 
-our $VERSION = q[2026.12.09];
+our $VERSION = q[2026.12.10];
 
 Readonly::Scalar our $CODEMAP => {
                 300 => q[Multiple Choices],

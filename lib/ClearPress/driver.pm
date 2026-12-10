@@ -14,7 +14,7 @@ use DBI;
 use English qw(-no_match_vars);
 use Carp;
 
-our $VERSION = q[2026.12.09];
+our $VERSION = q[2026.12.10];
 
 sub new {
   my ($class, $ref) = @_;

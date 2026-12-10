@@ -23,7 +23,7 @@ use MIME::Base64 qw(encode_base64);
 use JSON;
 use Readonly;
 
-our $VERSION = q[2026.12.09];
+our $VERSION = q[2026.12.10];
 
 our $DEBUG_OUTPUT        = 0;
 our $DEBUG_L10N          = 0;
@@ -801,7 +801,7 @@ sub redirect {
     }
   }
 
-  $self->output_buffer($self->headers->as_string, "\r\n");
+  $self->output_buffer($self->headers->as_string, "\n");
   $self->decorator->meta_refresh(qq[0;URL='$url']);
 
   #########

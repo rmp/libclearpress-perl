@@ -15,7 +15,7 @@ use Locale::Maketext::Lexicon {
   };
 use Carp;
 
-our $VERSION = q[2026.12.09];
+our $VERSION = q[2026.12.10];
 
 sub init {
   my ($class, $locales) = @_;

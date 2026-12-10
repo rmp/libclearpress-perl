@@ -1,3 +1,4 @@
+.claude/settings.local.json
 bin/clearpress
 Build.PL
 cgi-bin/application

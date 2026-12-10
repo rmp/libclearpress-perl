@@ -12,7 +12,7 @@ use base qw(Class::Accessor);
 use Readonly;
 use Carp;
 
-our $VERSION = q[2026.12.09];
+our $VERSION = q[2026.12.10];
 
 our $DEFAULTS = {
 		 meta_content_type => 'text/html',
