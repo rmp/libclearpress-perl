@@ -8,9 +8,11 @@ use strict;
 use warnings;
 use base qw(ClearPress::decorator Exporter);
 use ClearPress::authenticator::session;
+use Carp;
+use English qw(-no_match_vars);
 use Readonly;
 
-our $VERSION = q[2026.12.10];
+our $VERSION = q[2026.12.13];
 
 Readonly::Scalar our $DOMAIN      => 'mysite.com';
 Readonly::Scalar our $AUTH_COOKIE => 'mysite_sso';
@@ -44,7 +46,6 @@ sub username {
     return $self->{username};
   }
 
-  my $auth   = ClearPress::authenticator::session->new();
   my $cgi    = $self->cgi();
   my $cookie = $cgi->cookie($AUTH_COOKIE);
 
@@ -55,7 +56,20 @@ sub username {
     return;
   }
 
-  my $ref = $auth->authen_token($cookie);
+  #########
+  # a missing session key is a server misconfiguration: log it and
+  # treat the request as anonymous rather than letting any client with
+  # a cookie turn every page into a 500
+  #
+  my $ref;
+  eval {
+    $ref = $self->authenticator->authen_token($cookie);
+    1;
+  } or do {
+    carp qq[Session authentication unavailable: $EVAL_ERROR];
+    $ref = undef;
+  };
+
   if(!$ref) {
     #########
     # Failed to authenticate session token
@@ -64,6 +78,28 @@ sub username {
   }
 
   return $ref->{username};
+}
+
+#########
+# Application session key. Pass {session_key => ...} to new() or
+# override in a subclass. If neither, the session authenticator falls
+# back to $ENV{CLEARPRESS_SESSION_KEY} and croaks if that is unset too.
+#
+sub session_key {
+  my ($self, $key) = @_;
+
+  if(defined $key) {
+    $self->{session_key} = $key;
+  }
+
+  return $self->{session_key};
+}
+
+sub authenticator {
+  my $self = shift;
+  my $key  = $self->session_key;
+
+  return ClearPress::authenticator::session->new($key ? {key => $key} : {});
 }
 
 sub linkbucket {
@@ -175,6 +211,18 @@ $Revision: 470 $
 
   my $sUsername = $oDecor->username();
 
+=head2 session_key - get/set the key used to encrypt and authenticate session tokens
+
+  my $oDecor = ClearPress::authdecor->new({session_key => $sSecret});
+
+Subclasses may override this instead. If it returns nothing, the
+session authenticator uses $ENV{CLEARPRESS_SESSION_KEY}, and croaks if
+that is unset.
+
+=head2 authenticator - a ClearPress::authenticator::session configured with session_key
+
+  my $oSession = $oDecor->authenticator();
+
 =head2 linkbucket - data structure containing default links. TODO: examine user session
 
   my $arLinkHash = $oDecor->linkbucket();
@@ -214,6 +262,10 @@ $Revision: 470 $
 =item Readonly
 
 =item ClearPress::authenticator::session
+
+=item Carp
+
+=item English
 
 =item ClearPress::decorator
 

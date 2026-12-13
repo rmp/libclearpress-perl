@@ -1,3 +1,37 @@
+libclearpress-perl (2026.12.13) stable; urgency=high
+
+  * SECURITY CVE-2026-149261: no default session key. authenticator::session
+    croaks unless a key is given ({key => ...}) or CLEARPRESS_SESSION_KEY is
+    set; authdecor takes {session_key => ...} and passes it through, and
+    treats visitors as anonymous (with a logged warning) if no key is set
+  * SECURITY CVE-2026-149263: session tokens are now AES-256-CBC with a random
+    IV plus HMAC-SHA256 (encrypt-then-MAC, separate derived keys); the MAC is
+    checked before decrypting. Passwords are no longer put in tokens.
+    Existing session cookies are invalidated - users must log in again
+  * SECURITY CVE-2026-149265: generated standalone server (and the GrandKids
+    example) rejects any ".." path component after decoding, and binds to
+    127.0.0.1 by default (new --host option)
+  * SECURITY CVE-2026-149267: URL ids are validated after percent-decoding
+    (400 on HTML/quote characters); generated and example templates build
+    links from a fixed SCRIPT_NAME/entity prefix with uri-escaped ids (so an
+    id like "javascript:..." or "//host" cannot set the scheme or host), and
+    html-filter ids elsewhere
+  * SECURITY CVE-2026-149266: entity and aspect path segments are quoted
+    (\Q..\E) when used in regular expressions
+  * SECURITY CVE-2026-149264: handler always saves the session and runs
+    util->cleanup, however a request ends; handle_error no longer re-parses
+    a request that already failed to parse
+  * SECURITY CVE-2026-149260: authenticator::db defaults to salted bcrypt
+    (Crypt::Eksblowfish::Bcrypt) with hash_password/verify_password/
+    needs_rehash; legacy unsalted digests still verify unless allow_legacy(0).
+    Every login attempt costs one bcrypt, so timing doesn't reveal which
+    usernames exist. Crypt::Eksblowfish::Bcrypt is now a hard dependency
+  * fixed Set-Cookie headers from the decorator crashing controller::handler
+  * dependencies: Crypt::CBC >= 3.04; added JSON, HTTP::Message, CGI
+    (libcgi-pm-perl), Digest::SHA; moved test-only modules to build deps;
+    removed unused and duplicate entries; Makefile debdeps installs build
+    deps from DEB_BUILD_DEPS
+
 libclearpress-perl (2026.12.10) stable; urgency=low
 
   * reverted redirect header terminator in view back to \n

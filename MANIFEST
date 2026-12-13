@@ -136,6 +136,7 @@ t/lib/t/model/derived_status.pm
 t/lib/t/model/status.pm
 t/lib/t/model/touchy.pm
 t/lib/t/request.pm
+t/lib/t/scaffold.pm
 t/lib/t/user/admin.pm
 t/lib/t/user/basic.pm
 t/lib/t/util.pm
@@ -144,6 +145,13 @@ t/lib/t/view/error.pm
 t/lib/t/view/touchy.pm
 t/model/10-model.t
 t/model/deprecated.t
+t/security/cve-2026-149260-password-hash.t
+t/security/cve-2026-149261-session-key.t
+t/security/cve-2026-149263-session-mac.t
+t/security/cve-2026-149264-error-cleanup.t
+t/security/cve-2026-149265-static-path.t
+t/security/cve-2026-149266-entity-regex.t
+t/security/cve-2026-149267-id-xss.t
 t/util/30-util.t
 t/util/singleton.t
 t/view/20-view.t

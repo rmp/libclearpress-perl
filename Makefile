@@ -76,9 +76,20 @@ cpan:	clean
 	cpan-upload ClearPress-v$(MAJOR).$(MINOR).$(SUB)-$(PATCH).tar.gz
 
 #########
+# build/test-only dependencies: not runtime Depends/Recommends of the
+# binary package (deb-src/DEBIAN/control.tmpl), but needed to run the
+# test suite when building it
+#
+DEB_BUILD_DEPS = libmodule-build-perl libdbd-sqlite3-perl libio-stringy-perl libtest-trap-perl \
+                 libtest-number-delta-perl libxml-treebuilder-perl libxml-xpath-perl \
+                 libtest-perl-critic-perl libtest-pod-perl libtest-pod-coverage-perl \
+                 libtest-kwalitee-perl libtest-distribution-perl
+
+#########
 # there are a range of non-core dependencies listed/installed through the debdeps target
 # A repository which resolves these dependencies is available at https://psyphi.net/apt/
 #
 debdeps:
-	grep Depends deb-src/DEBIAN/control.tmpl  | cut -d : -f 2 | sed 's/,/ /g' | xargs sudo apt-get install -y
-	grep Recommends deb-src/DEBIAN/control.tmpl  | cut -d : -f 2 | sed 's/,/ /g' | xargs sudo apt-get install -y
+	grep ^Depends deb-src/DEBIAN/control.tmpl  | cut -d : -f 2 | sed -e 's/([^)]*)//g' -e 's/,/ /g' | xargs sudo apt-get install -y
+	grep ^Recommends deb-src/DEBIAN/control.tmpl  | cut -d : -f 2 | sed -e 's/([^)]*)//g' -e 's/,/ /g' | xargs sudo apt-get install -y
+	sudo apt-get install -y $(DEB_BUILD_DEPS)

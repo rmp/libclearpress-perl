@@ -1,5 +1,5 @@
 
-[<a href="[% model.id_family %];edit">Edit</a>]
+[<a href="[% SCRIPT_NAME %]/family/[% model.id_family | uri %];edit">Edit</a>]
 <h2>family </h2>
 <table>
  <tr><th>address</th><td>[% model.address %]</td></tr>
@@ -14,6 +14,6 @@
 
 
 
- [<a href="[% SCRIPT_NAME %]/child/;add?id_family=[% model.id_family %]">Add child</a>]
+ [<a href="[% SCRIPT_NAME %]/child/;add?id_family=[% model.id_family | uri %]">Add child</a>]
 
  

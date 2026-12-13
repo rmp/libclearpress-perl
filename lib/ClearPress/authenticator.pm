@@ -9,7 +9,7 @@ use warnings;
 use Carp;
 use English qw(-no_match_vars);
 
-our $VERSION = q[2026.12.10];
+our $VERSION = q[2026.12.13];
 
 sub new {
   my ($class, $ref) = @_;
@@ -41,6 +41,29 @@ sub dyn_use {
   return 1;
 }
 
+#########
+# cryptographically secure random bytes, for salts, IVs etc.
+#
+sub random_bytes {
+  my ($self, $len) = @_;
+
+  if(eval { require Crypt::URandom; 1; }) {
+    return Crypt::URandom::urandom($len);
+  }
+
+  open my $fh, q[<:raw], q[/dev/urandom] or croak qq[No secure random source available (install Crypt::URandom): $ERRNO];
+  my $buf  = q[];
+  while(length $buf < $len) {
+    my $read = read $fh, $buf, $len - length $buf, length $buf;
+    if(!$read) {
+      croak qq[Reading /dev/urandom: $ERRNO];
+    }
+  }
+  close $fh or croak qq[Closing /dev/urandom: $ERRNO];
+
+  return $buf;
+}
+
 1;
 __END__
 
@@ -59,6 +82,10 @@ $Revision: 470 $
 =head1 SUBROUTINES/METHODS
 
 =head2 new
+
+=head2 random_bytes - $n cryptographically secure random bytes (Crypt::URandom if installed, else /dev/urandom)
+
+  my $sBytes = $oAuth->random_bytes(16);
 
 =head2 dyn_use - (subclass helper) dynamic require of modules
 

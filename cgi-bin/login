@@ -9,7 +9,6 @@
 use strict;
 use warnings;
 use ClearPress::authdecor qw($AUTH_COOKIE);
-use ClearPress::authenticator::session;
 use ClearPress::authenticator::passwd;
 use Carp;
 
@@ -47,7 +46,7 @@ sub main {
 
   if($user_info) {
     $decor->username($username);
-    my $session = ClearPress::authenticator::session->new();
+    my $session = $decor->authenticator();
     my $encoded = $session->encode_token($user_info);
 
     my $auth_cookie = $cgi->cookie(

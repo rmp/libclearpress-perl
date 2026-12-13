@@ -1,6 +1,6 @@
 
 <h2>family </h2>
-<form method="post" action="[% model.id_family %]">
+<form method="post" action="[% SCRIPT_NAME %]/family/[% model.id_family | uri %]">
  <ul>
   <li>
    <label for="address">address</label>

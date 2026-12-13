@@ -17,7 +17,7 @@ use POSIX qw(strftime);
 use Readonly;
 use JSON;
 
-our $VERSION = q[2026.12.10];
+our $VERSION = q[2026.12.13];
 
 Readonly::Scalar our $DBI_CACHE_OVERWRITE => 3;
 

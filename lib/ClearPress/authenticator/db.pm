@@ -11,11 +11,17 @@ use Readonly;
 use Carp;
 use English qw(-no_match_vars);
 
-our $VERSION = q[2026.12.10];
+our $VERSION = q[2026.12.13];
 
 __PACKAGE__->mk_accessors(qw(dbh));
 
+#########
+# bcrypt is the default for new hashes. The unsalted digests below are
+# kept only so existing stored passwords can still be verified (and
+# then re-hashed - see needs_rehash).
+#
 our $SUPPORTED_CIPHERS = {
+			  bcrypt  => sub { my ($self, $str) = @_; return $self->hash_password($str); },
 			  mysql   => sub { my ($self, $str) = @_; $self->dyn_use('Crypt::MySQL'); return Crypt::MySQL::password($str); },
 			  mysql41 => sub { my ($self, $str) = @_; $self->dyn_use('Crypt::MySQL'); return Crypt::MySQL::password41($str); },
 			  sha1    => sub { my ($self, $str) = @_; $self->dyn_use('Digest::SHA');  return Digest::SHA::sha1_hex($str); },
@@ -28,7 +34,14 @@ our $SUPPORTED_CIPHERS = {
 Readonly::Scalar our $DEFAULT_TABLE          => 'user';
 Readonly::Scalar our $DEFAULT_USERNAME_FIELD => 'username';
 Readonly::Scalar our $DEFAULT_PASSWORD_FIELD => 'pass';
-Readonly::Scalar our $DEFAULT_CIPHER         => 'sha1';
+Readonly::Scalar our $DEFAULT_CIPHER         => 'bcrypt';
+Readonly::Scalar our $DEFAULT_LEGACY_CIPHER  => 'sha1'; # the pre-bcrypt default
+Readonly::Scalar our $DEFAULT_COST           => 12;
+Readonly::Scalar our $MIN_COST               => 4;
+Readonly::Scalar our $MAX_COST               => 31;
+Readonly::Scalar my  $SALT_LEN               => 16;
+Readonly::Scalar my  $DUMMY_SALT             => q[.] x 22; # fixed 22-char bcrypt salt for timing-equalisation only
+Readonly::Scalar my  $BCRYPT_RE              => qr{\A\$2[aby]\$(\d\d)\$([./[:alnum:]]{22})([./[:alnum:]]{31})\z}smx;
 
 sub table {
   my ($self, $v) = @_;
@@ -86,6 +99,114 @@ sub cipher {
   return $DEFAULT_CIPHER;
 }
 
+sub cost {
+  my ($self, $v) = @_;
+
+  if(defined $v) {
+    $self->{cost} = $v;
+  }
+
+  my $cost = defined $self->{cost} ? $self->{cost} : $DEFAULT_COST;
+
+  if($cost !~ /\A\d+\z/smx || $cost < $MIN_COST || $cost > $MAX_COST) {
+    croak qq[Invalid bcrypt cost: $cost];
+  }
+
+  return $cost;
+}
+
+sub allow_legacy {
+  my ($self, $v) = @_;
+
+  if(defined $v) {
+    $self->{allow_legacy} = $v;
+  }
+
+  return defined $self->{allow_legacy} ? $self->{allow_legacy} : 1;
+}
+
+sub _bcrypt {
+  my ($self, $password, $settings) = @_;
+
+  $self->dyn_use('Crypt::Eksblowfish::Bcrypt');
+
+  if(utf8::is_utf8($password)) {
+    utf8::encode($password); # local copy
+  }
+
+  return Crypt::Eksblowfish::Bcrypt::bcrypt($password, $settings);
+}
+
+sub hash_password {
+  my ($self, $password) = @_;
+
+  if(!defined $password || !length $password) {
+    croak q[Refusing to hash an empty password];
+  }
+
+  $self->dyn_use('Crypt::Eksblowfish::Bcrypt');
+  my $salt = Crypt::Eksblowfish::Bcrypt::en_base64($self->random_bytes($SALT_LEN));
+
+  return $self->_bcrypt($password, sprintf q[$2a$%02d$%s], $self->cost, $salt); ## no critic (ValuesAndExpressions::RequireInterpolationOfMetachars)
+}
+
+sub verify_password {
+  my ($self, $password, $stored) = @_;
+
+  if(!defined $password || !length $password ||
+     !defined $stored   || !length $stored) {
+    return;
+  }
+
+  if(my ($cost, $salt, $hash) = $stored =~ $BCRYPT_RE) {
+    #########
+    # $2b$/$2y$ are the same algorithm as $2a$ for any password this
+    # module will hash; Crypt::Eksblowfish only accepts $2a$
+    #
+    my $computed = $self->_bcrypt($password, qq[\$2a\$$cost\$$salt]);
+    return _constant_time_eq(substr($computed, -length $hash), $hash);
+  }
+
+  if(!$self->allow_legacy) {
+    return;
+  }
+
+  my $c_type = $self->cipher;
+  if($c_type eq 'bcrypt') {
+    $c_type = $DEFAULT_LEGACY_CIPHER;
+  }
+
+  my $legacy = $SUPPORTED_CIPHERS->{$c_type};
+  if(!$legacy) {
+    croak qq[Unsupported cipher: $c_type];
+  }
+
+  return _constant_time_eq(lc $legacy->($self, $password), lc $stored);
+}
+
+sub needs_rehash {
+  my ($self, $stored) = @_;
+
+  my ($cost) = ($stored || q[]) =~ $BCRYPT_RE;
+
+  return !$cost || $cost < $self->cost;
+}
+
+sub _constant_time_eq {
+  my ($x, $y) = @_;
+
+  if(!defined $x || !defined $y || length $x != length $y) {
+    return;
+  }
+
+  my $diff = 0;
+  for my $i (0 .. length($x) - 1) {
+    $diff |= ord(substr $x, $i, 1) ^ ord(substr $y, $i, 1);
+  }
+
+  return !$diff;
+}
+
 sub authen_credentials {
   my ($self, $ref) = @_;
 
@@ -95,26 +216,48 @@ sub authen_credentials {
     return;
   }
 
+  my $c_type = $self->cipher;
+  if(!$SUPPORTED_CIPHERS->{$c_type}) {
+    croak qq[Unsupported cipher: $c_type];
+  }
+
   my $dbh     = $self->dbh();
   my $table   = $self->table;
   my $user_f  = $self->username_field;
   my $pass_f  = $self->password_field;
-  my $c_type  = $self->cipher;
-  my $cipher  = $SUPPORTED_CIPHERS->{$c_type};
+  my $query   = qq[SELECT $pass_f FROM $table WHERE $user_f=?];
+  my $results = $dbh->selectall_arrayref($query, {}, $ref->{username});
 
-  if(!$cipher) {
-    croak qq[Unsupported cipher: $c_type];
+  #########
+  # Every attempt costs exactly one bcrypt computation at the configured
+  # cost - unknown users and legacy-digest users included - so response
+  # timing doesn't reveal which usernames exist or how they're stored.
+  #
+  my $ok     = 0;
+  my $bcrypt = 0;
+
+  for my $row (@{$results}) {
+    my $stored = $row->[0];
+    if(defined $stored && $stored =~ $BCRYPT_RE) {
+      $bcrypt++;
+    }
+
+    if($self->verify_password($ref->{password}, $stored)) {
+      $ok = 1;
+      last;
+    }
   }
 
-  my $digest  = $cipher->($self, $ref->{password});
-  my $query   = qq[SELECT $user_f FROM $table WHERE $user_f=? AND $pass_f=?];
-  my $results = $dbh->selectall_arrayref($query, {}, $ref->{username}, $digest);
-
-  if(!scalar @{$results}) {
-    return;
+  if(!$bcrypt) {
+    $self->_dummy_bcrypt($ref->{password});
   }
 
-  return $ref;
+  return $ok ? $ref : undef;
+}
+
+sub _dummy_bcrypt {
+  my ($self, $password) = @_;
+  return $self->_bcrypt($password, sprintf q[$2a$%02d$%s], $self->cost, $DUMMY_SALT); ## no critic (ValuesAndExpressions::RequireInterpolationOfMetachars)
 }
 
 1;
@@ -149,10 +292,40 @@ $LastChangedRevision: 470 $
   $oDBAuth->password_field('pass');
   my $sPasswordField = $oDBAuth->password_field();
 
-=head2 cipher - get/set accessor for encryption function name
+=head2 cipher - get/set accessor for the password scheme
 
   $oDBAuth->cipher('sha1');
   my $sCipher = $oDBAuth->cipher();
+
+Defaults to 'bcrypt'. Stored bcrypt hashes are self-describing
+($2a$/$2b$/$2y$) and are always verified as bcrypt. Any other stored
+value is treated as a legacy unsalted digest made with this cipher
+(or with sha1, the old default, when cipher is 'bcrypt'), as long as
+allow_legacy is on. New hashes from hash_password are always bcrypt.
+
+=head2 cost - get/set accessor for the bcrypt work factor (default 12)
+
+  $oDBAuth->cost(12);
+
+=head2 allow_legacy - get/set whether legacy unsalted digests are still accepted (default 1)
+
+  $oDBAuth->allow_legacy(0);
+
+Turn this off once every stored password has been re-hashed.
+
+=head2 hash_password - make a new salted bcrypt hash to store
+
+  my $sStored = $oDBAuth->hash_password($sPassword);
+
+=head2 verify_password - check a password against a stored hash (bcrypt, or a legacy digest)
+
+  my $bOk = $oDBAuth->verify_password($sPassword, $sStored);
+
+=head2 needs_rehash - true if a stored value is a legacy digest or bcrypt below the current cost
+
+  if($oDBAuth->needs_rehash($sStored)) {
+    # after a successful login, store $oDBAuth->hash_password($sPassword)
+  }
 
 =head2 dbh - get/set accessor for database handle to use for query
 
@@ -160,6 +333,9 @@ $LastChangedRevision: 470 $
   my $oDBH = $oDBAuth->dbh();
 
 =head2 authen_credentials - attempt to authenticate against database using given username & password
+
+Fetches the stored hash(es) for the username and verifies the password
+in Perl, rather than comparing digests in SQL.
 
   my $hrAuthenticated = $oDBAuth->authen_credentials({username => $sUsername, password => $sPassword});
 
@@ -189,6 +365,8 @@ $LastChangedRevision: 470 $
 
 =item Class::Accessor
 
+=item Crypt::Eksblowfish::Bcrypt
+
 =back
 
 =head1 OPTIONAL DEPENDENCIES
@@ -196,6 +374,10 @@ $LastChangedRevision: 470 $
 You will probably need one of the following
 
 =over
+
+=item Crypt::URandom
+
+optional; otherwise salts are read from /dev/urandom
 
 =item Crypt::MySQL
 

@@ -2,9 +2,14 @@
 # vim:ts=8:sw=2:et:sta:sts=2
 use strict;
 use warnings;
-use Test::More tests => 12;
+use Test::More tests => 13;
 use MIME::Base64 qw(encode_base64);
+use Digest::SHA;
+use ClearPress::authenticator::session;
+our $TOKEN_VERSION = $ClearPress::authenticator::session::TOKEN_VERSION;
 use Test::Trap;
+
+delete $ENV{CLEARPRESS_SESSION_KEY};
 
 our $PKG = 'ClearPress::authenticator::session';
 
@@ -17,7 +22,7 @@ can_ok($PKG, qw(authen_token));
 }
 
 {
-  my $auth   = $PKG->new();
+  my $auth   = $PKG->new({key => 'testkey'});
   my $cipher = $auth->cipher();
   isa_ok($cipher, 'Crypt::CBC');
 
@@ -26,8 +31,8 @@ can_ok($PKG, qw(authen_token));
 
 {
   my $auth = $PKG->new();
-  my $key  = $auth->key();
-  is($key, 'topsecretkey', 'default key');
+  trap { $auth->key() };
+  like($trap->die, qr/No[ ]session[ ]key[ ]configured/smx, 'no default key');
 }
 
 {
@@ -45,7 +50,7 @@ can_ok($PKG, qw(authen_token));
 }
 
 {
-  my $auth = $PKG->new();
+  my $auth = $PKG->new({key => 'testkey'});
   my $ref  = {
 	      username => 'dummy',
 	      metadata => 'stuff',
@@ -59,7 +64,7 @@ can_ok($PKG, qw(authen_token));
 }
 
 {
-  my $auth    = $PKG->new();
+  my $auth    = $PKG->new({key => 'testkey'});
   my $encoded = encode_base64('corruption');
 
   trap {
@@ -69,13 +74,19 @@ can_ok($PKG, qw(authen_token));
 
 
 {
-  my $auth      = $PKG->new();
-  my $cipher    = $auth->cipher;
-  my $encrypted = $cipher->encrypt('corruption');
-  my $encoded   = encode_base64($encrypted);
+  #########
+  # correctly authenticated, but not YAML
+  #
+  my $auth   = $PKG->new({key => 'testkey'});
+  my $iv     = "\0" x 16;
+  my $cipher = $auth->cipher;
+  $cipher->set_initialization_vector($iv);
+  my $payload = $TOKEN_VERSION . $iv . $cipher->encrypt("- [unbalanced\n");
+  my $encoded = encode_base64($payload . Digest::SHA::hmac_sha256($payload, $auth->_mac_key));
 
   trap {
     is($auth->authen_token($encoded), undef, 'failed deyaml');
   };
+  like($trap->stderr, qr/de-YAML/smx, 'failed at de-YAML, after authentication');
 }
 

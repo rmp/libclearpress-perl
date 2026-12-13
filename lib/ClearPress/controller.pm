@@ -25,7 +25,7 @@ use CGI;
 use HTTP::Status qw(:constants :is);
 use HTTP::Headers;
 
-our $VERSION = q[2026.12.10];
+our $VERSION = q[2026.12.13];
 
 our $CRUD    = { # these map HTTP verbs to $action
 		POST    => 'create',
@@ -167,7 +167,7 @@ sub process_request { ## no critic (Subroutines::ProhibitExcessComplexity)
 
   my ($entity)      = $pi =~ m{^/([^/;.]+)}smx;
   $entity         ||= q[];
-  my ($dummy, $aspect_extra, $id) = $pi =~ m{^/$entity(/(.*))?/([[:lower:][:digit:]:,\-_%@.+\s]+)}smix;
+  my ($dummy, $aspect_extra, $id) = $pi =~ m{^/\Q$entity\E(/(.*))?/([[:lower:][:digit:]:,\-_%@.+\s]+)}smix;
 
   my ($aspect)      = $pi =~ m{;(\S+)}smx;
 
@@ -193,7 +193,7 @@ sub process_request { ## no critic (Subroutines::ProhibitExcessComplexity)
   my $uriaspect = $self->_process_request_extensions(\$pi, $aspect, $action) || q[];
   if($uriaspect ne $aspect) {
     $aspect = $uriaspect;
-    ($id)   = $pi =~ m{^/$entity/?$aspect_extra/([[:lower:][:digit:]:,\-_%@.+\s]+)}smix;
+    ($id)   = $pi =~ m{^/\Q$entity\E/?\Q$aspect_extra\E/([[:lower:][:digit:]:,\-_%@.+\s]+)}smix;
   }
 
   #########
@@ -203,6 +203,16 @@ sub process_request { ## no critic (Subroutines::ProhibitExcessComplexity)
   $entity ||= $util->config->val('application', 'default_view');
   $aspect ||= q[];
   $id       = CGI->unescape($id||'0');
+
+  #########
+  # validate the *decoded* id. Same characters as the raw match above,
+  # plus "/" (from %2F) and non-ASCII bytes, but nothing HTML-, quote-
+  # or header-significant.
+  #
+  if($id !~ m{\A(?:[[:lower:][:digit:]:,\-_%@.+/ ]|[^\x00-\x7f])+\z}smix) {
+    $headers->header('Status', HTTP_BAD_REQUEST);
+    croak q[Bad request. Invalid characters in id];
+  }
 
   #########
   # no view determined and no configured default_view
@@ -443,6 +453,58 @@ sub handler {
     $self = $self->new({util => $util});
   }
 
+  $self->{_finalised} = 0;
+
+  #########
+  # whatever happens while handling the request, always save the
+  # session and clean up per-request state (util singleton, database
+  # handle) - otherwise they leak under mod_perl.
+  #
+  my $result;
+  my $ok  = eval {
+    $result = $self->_handle_request($util);
+    1;
+  };
+  my $err = $EVAL_ERROR;
+
+  $self->_finalise($util);
+
+  if(!$ok) {
+    die $err; ## no critic (ErrorHandling::RequireCarping) - rethrow unchanged
+  }
+
+  return $result;
+}
+
+sub _finalise {
+  my ($self, $util) = @_;
+
+  if($self->{_finalised}) {
+    return;
+  }
+
+  $self->{_finalised} = 1;
+
+  if($self->{decorator}) {
+    eval {
+      $self->{decorator}->save_session();
+      1;
+    } or do {
+      carp qq[Failed to save session: $EVAL_ERROR];
+    };
+  }
+
+  $util ||= $self->util;
+  if($util) {
+    $util->cleanup();
+  }
+
+  return 1;
+}
+
+sub _handle_request {
+  my ($self, $util) = @_;
+
   my $headers   = HTTP::Headers->new();
   my $cgi       = $util->cgi();
   my $decorator = $self->decorator($util, $headers);
@@ -482,14 +544,14 @@ sub handler {
   $headers->header('Content-Type', ClearPress::view->new($params)->content_type || 'text/html'); # don't forget to add charset
 
   for my $cookie ($decorator->cookie) {
-    $self->{headers}->push_header('Set-Cookie', $_);
+    $headers->push_header('Set-Cookie', $cookie);
   }
 
   if($process_request_error) {
     #########
     # deferred error handling
     #
-    return $self->handle_error($process_request_error, $headers);
+    return $self->handle_error($process_request_error, $headers, $params);
   }
 
   $util->username($decorator->username());
@@ -500,7 +562,7 @@ sub handler {
     $viewobject = $self->dispatch($params);
     1;
   } or do {
-    return $self->handle_error($EVAL_ERROR, $headers);
+    return $self->handle_error($EVAL_ERROR, $headers, $params);
   };
 
   my $decor = $viewobject->decor(); # boolean
@@ -571,7 +633,7 @@ sub handler {
     $content_type =~ s{;.*$}{}smx;
     $headers->header('Content-Type', $content_type); # ErrorDocuments seem to have a bit of trouble with content-encoding errors so strip the charset
 
-    return $self->handle_error(undef, $headers); # hand off
+    return $self->handle_error(undef, $headers, $params); # hand off
   };
 
   #########
@@ -592,24 +654,46 @@ sub handler {
   $viewobject->output_end();
 
   #########
-  # save the session after the request has processed
+  # save the session after the request has processed and clean up any
+  # shared state so it's not carried over (e.g. incomplete transactions)
   #
-  $decorator->save_session();
-
-  #########
-  # clean up any shared state so it's not carried over (e.g. incomplete transactions)
-  #
-  $util->cleanup();
+  $self->_finalise($util);
 
   return 1;
 }
 
 sub handle_error {
-  my ($self, $errstr, $headers) = @_;
+  my ($self, $errstr, $headers, $request) = @_;
   my $util      = $self->util;
   my $decorator = $self->decorator();
   my $namespace = $self->namespace();
-  my ($action, $entity, $aspect, $id) = $self->process_request($headers);
+  my ($action, $aspect);
+
+  if($request) {
+    #########
+    # use what the handler already worked out (possibly nothing, if
+    # process_request is what failed) - don't parse the request again
+    #
+    ($action, $aspect) = @{$request}{qw(action aspect)};
+
+  } else {
+    #########
+    # legacy callers: best-effort parse, but a request which can't be
+    # parsed must not stop the error page being served
+    #
+    eval {
+      ($action, undef, $aspect) = $self->process_request($headers);
+      1;
+    } or do {
+      ($action, $aspect) = ();
+    };
+  }
+
+  #########
+  # if the request couldn't be parsed there's no action; fall back to
+  # the one implied by the HTTP method
+  #
+  $action ||= $CRUD->{uc($ENV{REQUEST_METHOD} || 'GET')} || 'read';
 
   # if running in mod_perl, main request serves a bad status header and errordocument is handled by a subrequest
   # if running in CGI, main request serves a bad status header and follows with errordocument content
@@ -662,8 +746,7 @@ sub handle_error {
   $viewobject->output_prepend($headers->as_string, "\n");
   $viewobject->output_buffer($str);
   $viewobject->output_end();
-  $decorator->save_session();
-  $util->cleanup();
+  $self->_finalise($util);
 
   return;
 }
@@ -840,6 +923,11 @@ $Revision: 470 $
 
 =head2 handler - run the controller
 
+  ClearPress::controller->handler($oUtil);
+
+The session is saved and $oUtil->cleanup() is called however the
+request ends, including when an exception propagates out of handler.
+
 =head2 namespace - top-level package namespace from config.ini
 
   my $sNS = $oCtrl->namespace();
@@ -859,6 +947,12 @@ $Revision: 470 $
 #=head2 build_error_object - builds an error view object
 
 =head2 handle_error - main request error response
+
+  $oCtrl->handle_error($sErrstr, $oHeaders, {action => ..., aspect => ...});
+
+The third argument carries the action/aspect the handler has already
+determined (which may be undef if request parsing is what failed).
+Without it the request is re-parsed on a best-effort basis.
 
 =head2 errstr - temporary storage for error string to pass through to error handler
 

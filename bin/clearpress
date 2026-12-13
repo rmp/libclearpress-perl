@@ -15,7 +15,7 @@ use Lingua::EN::Inflect qw(PL);
 use lib qw(blib/lib lib);
 use ClearPress;
 
-our $VERSION = q[2026.12.10];
+our $VERSION = q[2026.12.13];
 our $ASPECTS = [qw(read list add create edit update)];
 
 local $ENV{PATH} = join q(:), qw(/bin /usr/bin /usr/local/bin /opt/local/bin);
@@ -319,12 +319,16 @@ use <% application %>::model::<% view %>;<% END %>
 
 our $VERSION = do { my ($r) = q$LastChangedRevision: 470 $ =~ /(\d+)/smx; $r; };
 Readonly::Scalar our $PORT => 8080;
+Readonly::Scalar our $HOST => '127.0.0.1'; # loopback only by default; pass a host option of 0.0.0.0 to listen on all interfaces
 
 my $opts = {};
-GetOptions($opts, qw(port=s));
-my ($port) = ($opts->{port} || $PORT) =~ /(\d+)/smx;
+GetOptions($opts, qw(port=s host=s));
+my ($port) = ($opts->{port} || $PORT) =~ /^(\d+)$/smx or die "Invalid port\n";
+my ($host) = ($opts->{host} || $HOST) =~ /^([[:alnum:].:\-]+)$/smx or die "Invalid host\n";
 
-<% application %>::sa->new($port)->run;
+my $server = <% application %>::sa->new($port);
+$server->host($host);
+$server->run;
 
 0;
 
@@ -355,10 +359,9 @@ sub handle_request {
 					  });
   print "HTTP/1.0 200 OK\n";
 
-  my ($fn) = "htdocs$ENV{REQUEST_URI}" =~ m{([[:lower:]\d_/.\-%]+)}mix;
-  $fn      =~ s{[.][.]/}{}smxg;
+  my $fn = static_file($ENV{REQUEST_URI});
 
-  if(-f $fn) {
+  if($fn) {
     my ($ext) = $fn =~ m{[.]([^.]+)$}smx;
 
     my $type  = $EXTN->{lc $ext} || 'application/octet-stream';
@@ -377,9 +380,29 @@ sub handle_request {
   return 1;
 }
 
+#########
+# Map a request URI to a file under htdocs/, or undef. The path is
+# percent-decoded, restricted to plain characters and rejected if any
+# component is "..", so nothing outside htdocs/ can be reached.
+#
+sub static_file {
+  my ($uri)  = @_;
+  my ($path) = ($uri || q[/]) =~ m{\A([^?\#]*)}smx;
+  $path      =~ s{%([[:xdigit:]]{2})}{chr hex $1}smxge;
+
+  my ($clean) = $path =~ m{\A(/[[:alnum:]_/.\-]*)\z}smx or return;
+
+  if(grep { $_ eq q[..] } split m{/}smx, $clean) {
+    return;
+  }
+
+  my $fn = "htdocs$clean";
+  return -f $fn ? $fn : undef;
+}
+
 sub print_banner {
   my $self = shift;
-  print q[<% application %> development server up and running at http://localhost:].$self->port()."/\n";
+  print q[<% application %> development server up and running at http://].($self->host || q[localhost]).q[:].$self->port()."/\n";
   return 1;
 }
 
@@ -452,13 +475,13 @@ use base qw(ClearPress::view::error);
 1;
 -- 
 <%# template:read - single entity %>
-[<a href="[% model.id_<% name %> %];edit">Edit</a>]
+[<a href="[% SCRIPT_NAME %]/<% name %>/[% model.id_<% name %> | uri %];edit">Edit</a>]
 <h2><% name %> <% aspect %></h2>
 <table><% FOREACH field = fields %>
  <tr><th><% field.name %></th><td>[% model.<% field.name %> %]</td></tr><% END %>
 <% FOREACH subentity = has_a %> <tr>
   <th><% subentity %></th>
-  <td>[<a href="[% SCRIPT_NAME %]/<% subentity %>/[% model.id_<% subentity %> %]">details</a>]</td>
+  <td>[<a href="[% SCRIPT_NAME %]/<% subentity %>/[% model.id_<% subentity %> | uri %]">details</a>]</td>
  </tr><% END %>
 </table>
 <% FOREACH subentity = has_many %>
@@ -466,7 +489,7 @@ use base qw(ClearPress::view::error);
 <% END %>
 
 <% FOREACH subentity = has_many %>
- [<a href="[% SCRIPT_NAME %]/<% subentity %>/;add?id_<% name %>=[% model.id_<% name %> %]">Add <% subentity %></a>]
+ [<a href="[% SCRIPT_NAME %]/<% subentity %>/;add?id_<% name %>=[% model.id_<% name %> | uri %]">Add <% subentity %></a>]
 <% END %>
 -- 
 <%# template:list - multiple entities %>
@@ -478,7 +501,7 @@ use base qw(ClearPress::view::error);
 [% FOREACH <% name %> = model.<% PERL %>print Lingua::EN::Inflect::PL("<% name %>");<% END %> %]
 <tr>
  <% FOREACH field = fields %><td>[% <% name %>.<% field.name %> %]</td><% END %>
- <td>[<a href="[% SCRIPT_NAME %]/<% name %>/[% <% name %>.id_<% name %> %]">details</a>]</td>
+ <td>[<a href="[% SCRIPT_NAME %]/<% name %>/[% <% name %>.id_<% name %> | uri %]">details</a>]</td>
 </tr>
 [% END %]
  </tbody>
@@ -491,7 +514,7 @@ use base qw(ClearPress::view::error);
  <ul><% FOREACH rel = has_a %>
   <li>
    <label for="id_<% rel %>">id_<% rel %></label>
-   <input type="hidden" id="[% model.id_<% rel %> %]" name="id_<% rel %>" value="[% model.id_<% rel %> %]" />[% model.id_<% rel %> %]
+   <input type="hidden" id="[% model.id_<% rel %> | html %]" name="id_<% rel %>" value="[% model.id_<% rel %> | html %]" />[% model.id_<% rel %> | html %]
   </li>
 <% END %><% FOREACH field = fields %>  <li>
    <label for="<% field.name %>"><% field.name %></label>
@@ -503,14 +526,14 @@ use base qw(ClearPress::view::error);
 -- 
 <%# template:create - add submission action %>
 <h2><% name %> <% aspect %></h2>
-<% name %> saved ok. Click <a href="[% SCRIPT_NAME %]/<% name %>/[% model.id_<% name %> %]">here</a> to continue.
+<% name %> saved ok. Click <a href="[% SCRIPT_NAME %]/<% name %>/[% model.id_<% name %> | uri %]">here</a> to continue.
 <script type="text/javascript">
- document.location.href="[% SCRIPT_NAME %]/<% name %>/[% model.id_<% name %> %]";
+ document.location.href="[% SCRIPT_NAME %]/<% name %>/[% model.id_<% name %> | uri %]";
 </script>
 -- 
 <%# template:edit form %>
 <h2><% name %> <% aspect %></h2>
-<form method="post" action="[% model.id_<% name %> %]">
+<form method="post" action="[% SCRIPT_NAME %]/<% name %>/[% model.id_<% name %> | uri %]">
  <ul>
 <% FOREACH field = fields %>  <li>
    <label for="<% field.name %>"><% field.name %></label>
@@ -522,9 +545,9 @@ use base qw(ClearPress::view::error);
 -- 
 <%# template:update - edit submission action %>
 <h2><% name %> <% aspect %></h2>
-<% name %> updated ok. Click <a href="[% SCRIPT_NAME %]/<% name %>/[% model.id_<% name %> %]">here</a> to continue.
+<% name %> updated ok. Click <a href="[% SCRIPT_NAME %]/<% name %>/[% model.id_<% name %> | uri %]">here</a> to continue.
 <script type="text/javascript">
- document.location.href="[% SCRIPT_NAME %]/<% name %>/[% model.id_<% name %> %]";
+ document.location.href="[% SCRIPT_NAME %]/<% name %>/[% model.id_<% name %> | uri %]";
 </script>
 -- 
 <%# template:actions %>

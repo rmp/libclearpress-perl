@@ -11,7 +11,7 @@ use ClearPress::view;
 use ClearPress::controller;
 use ClearPress::util;
 
-our $VERSION = q[2026.12.10];
+our $VERSION = q[2026.12.13];
 
 1;
 __END__

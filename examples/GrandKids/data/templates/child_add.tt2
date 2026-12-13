@@ -4,7 +4,7 @@
  <ul>
   <li>
    <label for="id_family">id_family</label>
-   <input type="hidden" id="[% model.id_family %]" name="id_family" value="[% model.id_family %]" />[% model.id_family %]
+   <input type="hidden" id="[% model.id_family | html %]" name="id_family" value="[% model.id_family | html %]" />[% model.id_family | html %]
   </li>
   <li>
    <label for="birthday">birthday</label>

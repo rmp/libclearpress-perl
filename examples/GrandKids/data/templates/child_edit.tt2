@@ -1,6 +1,6 @@
 
 <h2>child </h2>
-<form method="post" action="[% model.id_child %]">
+<form method="post" action="[% SCRIPT_NAME %]/child/[% model.id_child | uri %]">
  <ul>
   <li>
    <label for="birthday">birthday</label>

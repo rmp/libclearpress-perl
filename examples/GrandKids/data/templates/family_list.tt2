@@ -7,7 +7,7 @@
 [% FOREACH family = model.families %]
 <tr>
  <td>[% family.address %]</td><td>[% family.city %]</td><td>[% family.name %]</td><td>[% family.state %]</td><td>[% family.zip %]</td>
- <td>[<a href="[% SCRIPT_NAME %]/family/[% family.id_family %]">details</a>]</td>
+ <td>[<a href="[% SCRIPT_NAME %]/family/[% family.id_family | uri %]">details</a>]</td>
 </tr>
 [% END %]
  </tbody>
